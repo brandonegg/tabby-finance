@@ -1,0 +1,9 @@
+use axum::Router;
+use axum::routing::get;
+
+use crate::features::root::handlers::hello;
+use crate::state::AppState;
+
+pub fn routes() -> Router<AppState> {
+    Router::new().route("/", get(hello))
+}

@@ -1,0 +1,85 @@
+# API conventions
+
+These conventions are the standard for the API in `api/`. They are
+deliberately written down here because Axum does not impose them: a new
+contributor should be able to copy an existing feature and be correct.
+
+## Layout: feature-first
+
+One folder per feature under `api/src/features/<feature>/`:
+
+- `routes.rs` — the only place routes are registered. Exposes
+  `pub fn routes() -> Router<AppState>`.
+- `handlers.rs` — thin handlers only (see below).
+- `dto.rs` — request and response types. Request and response types are
+  separate (`CreateX`, `XResponse`, ...); never expose database types here.
+- `service.rs` — add only when a handler would otherwise contain business
+  logic or data access. Handlers call the service; services never touch
+  `axum` request/response types.
+- `mod.rs` — re-exports the submodules.
+
+Top-level modules have fixed jobs: `main.rs` only bootstraps, `config.rs`
+is the only place that reads environment variables, `state.rs` defines
+`AppState`, `router.rs` is the only place middleware layers are added,
+`errors.rs` defines the single error type, `api_doc.rs` registers every
+handler in the OpenAPI document.
+
+New resource features are mounted under `/api/v1/<plural-noun>` (for
+example `/api/v1/accounts`). `/` and `/health` are unversioned operational
+endpoints and stay at the root.
+
+## Handlers
+
+- Handlers extract input, delegate to a service when one exists, and map
+  the result. No business logic, queries, or logging policy in handlers.
+- Every handler returns `Result<_, ApiError>`. No `unwrap()` or `expect()`
+  in `src/` (tests are exempt).
+- Every handler is annotated with `#[utoipa::path(...)]` and registered in
+  `api_doc.rs`. Scalar at `/scalar` is generated from the same code.
+- Handlers take `State<AppState>` for shared dependencies. Never use
+  globals or `static` state.
+
+## State and configuration
+
+- `AppState` is built once in `main` and injected with
+  `Router::with_state`. Add new shared dependencies (database pool, HTTP
+  clients) as typed fields on `AppState`.
+- The database and ORM are chosen independently of the framework and are
+  not part of the initial scaffold. When they land, the pool goes on
+  `AppState`, queries live in the feature's service layer, and migrations
+  use the ORM's own tooling.
+- All environment variables are read in `config.rs` with documented
+  defaults. Nothing else calls `std::env`.
+
+## Errors
+
+- One error type: `ApiError` in `errors.rs`. It renders a single JSON
+  envelope: `{"error": {"code": "...", "message": "..."}}`.
+- Internal errors are logged with the underlying cause and reported to the
+  client only as a generic message.
+
+## Middleware
+
+- Layers are added only in `router.rs`, in a fixed order: `TraceLayer`
+  outermost, then `CorsLayer`. Adding a layer anywhere else is a convention
+  violation. `CorsLayer::permissive()` is a placeholder for the initial
+  scaffold — replace it with explicit origins before production use.
+
+## Naming
+
+- Files: `snake_case`. Handlers: `verb_noun` (`get_account`,
+  `create_account`). Routes: plural nouns, no `/getX` verbs.
+- DTOs: `CreateX`, `UpdateX`, `XResponse`, `XQuery`.
+
+## Stack (decided once, here)
+
+`axum` 0.8, `tokio`, `serde`/`serde_json`, `tower-http` (CORS, trace),
+`tracing` + `tracing-subscriber`, `utoipa` + `utoipa-scalar` for docs.
+Adding a new cross-cutting crate (sessions, rate limiting, auth, ...)
+requires updating this document in the same pull request.
+
+## Tests
+
+- Every feature ships `api/tests/<feature>_tests.rs`, using
+  `tower::ServiceExt::oneshot` against `build_router` — never a live
+  server. Assert status, body, and content type.
