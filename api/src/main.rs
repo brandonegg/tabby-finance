@@ -1,5 +1,5 @@
 use tabby_api::config::Config;
-use tabby_api::{AppState, build_router};
+use tabby_api::{AppState, build_router, spawn_session_cleanup};
 use tabby_api_migration::MigratorTrait;
 
 #[tokio::main]
@@ -21,6 +21,8 @@ async fn main() -> std::io::Result<()> {
     tracing::info!(database = %config.database_url, "database ready");
 
     let state = AppState::new(config.clone(), db);
+    let _cleanup = spawn_session_cleanup(state.clone());
+
     let listener =
         tokio::net::TcpListener::bind((state.config.host.as_str(), state.config.port)).await?;
     tracing::info!(address = %listener.local_addr()?, "listening");

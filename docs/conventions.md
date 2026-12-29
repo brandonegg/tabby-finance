@@ -81,10 +81,39 @@ endpoints and stay at the root.
 
 `axum` 0.8, `tokio`, `serde`/`serde_json`, `tower-http` (CORS, trace),
 `tracing` + `tracing-subscriber`, `utoipa` + `utoipa-scalar` for docs,
-`sea-orm` 2.0.4 + `sea-orm-migration` 2.0.4 for the database
-(`api/` is a cargo workspace: the server crate plus the `migration`
-crate). Adding a new cross-cutting crate (sessions, rate limiting,
-auth, ...) requires updating this document in the same pull request.
+`sea-orm` 2.0.4 + `sea-orm-migration` 2.0.4 for the database,
+`tower-sessions` 0.15 for web sessions, `argon2` 0.6 for password
+hashing, `sha2` 0.10 for token/session-ID digests, `async-trait` and
+`time` for the session stack. `api/` is a cargo workspace: the server
+crate plus the `migration` crate. Adding a new cross-cutting crate
+(sessions, rate limiting, auth, ...) requires updating this document in
+the same pull request.
+
+## Authentication
+
+One identity (`user`), two credential families, one extractor:
+
+- **Web (SSR/SPA): server-side sessions.** `tower-sessions` with a custom
+  `SessionStore` implemented over the SeaORM connection
+  (`features/auth/session_store.rs`). Session rows are keyed by the
+  SHA-256 of the session ID, never the raw ID. Cookie policy:
+  `__Host-`-prefixed name, `Secure`, `HttpOnly`, `SameSite=Strict`,
+  `Path=/`; idle expiry of two weeks, sliding (`with_always_save`).
+  Login cycles the session ID (fixation defense); logout deletes the row
+  server-side and emits a removal cookie.
+- **Direct API (curl/scripts) and native mobile: personal access
+  tokens.** Opaque, high-entropy (≥128-bit CSPRNG), prefixed, shown once,
+  stored only as a fast hash. (Lands in the next PR of the auth stack.)
+- **One `AuthenticatedUser` extractor** (`features/auth/extractor.rs`)
+  resolves either transport to the same identity; handlers never see the
+  difference. Protect a route by taking `AuthenticatedUser` as a handler
+  argument.
+- **Passwords:** Argon2id at the OWASP minimum parameters (the crate
+  defaults), hashed via `spawn_blocking`; minimum length 12
+  (`MIN_PASSWORD_LENGTH`). Login failures return one generic 401 (no
+  user enumeration).
+- Auth endpoints live under `/api/v1/auth` (action-oriented, not a
+  plural-noun resource).
 
 ## Tests
 
