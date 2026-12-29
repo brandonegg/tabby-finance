@@ -14,8 +14,8 @@
 ```sh
 cd api
 cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test --all-targets
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-targets
 ```
 
 The `.githooks/pre-commit` hook runs the format and Clippy checks, and the

@@ -22,7 +22,8 @@ Top-level modules have fixed jobs: `main.rs` only bootstraps, `config.rs`
 is the only place that reads environment variables, `state.rs` defines
 `AppState`, `router.rs` is the only place middleware layers are added,
 `errors.rs` defines the single error type, `api_doc.rs` registers every
-handler in the OpenAPI document.
+handler in the OpenAPI document, and `entity/` holds the SeaORM entities
+(one module per table, mirroring the migrations).
 
 New resource features are mounted under `/api/v1/<plural-noun>` (for
 example `/api/v1/accounts`). `/` and `/health` are unversioned operational
@@ -42,12 +43,17 @@ endpoints and stay at the root.
 ## State and configuration
 
 - `AppState` is built once in `main` and injected with
-  `Router::with_state`. Add new shared dependencies (database pool, HTTP
-  clients) as typed fields on `AppState`.
-- The database and ORM are chosen independently of the framework and are
-  not part of the initial scaffold. When they land, the pool goes on
-  `AppState`, queries live in the feature's service layer, and migrations
-  use the ORM's own tooling.
+  `Router::with_state`. Add new shared dependencies (HTTP clients) as
+  typed fields. The database connection (`sea_orm::DatabaseConnection`,
+  itself a pooled connection) lives on `AppState` as `db`.
+- The ORM is SeaORM 2.0.4. Queries live in the feature's service layer,
+  never in handlers. Migrations live in the `api/migration/` workspace
+  crate (`tabby-api-migration`) and are written with
+  `sea-orm-migration`'s schema helpers so the same source targets SQLite
+  and PostgreSQL; `main.rs` runs them at startup via
+  `Migrator::up(&db, None)`. The connection URL comes from the
+  `DATABASE_URL` environment variable (default
+  `sqlite://tabby.db`).
 - All environment variables are read in `config.rs` with documented
   defaults. Nothing else calls `std::env`.
 
@@ -74,9 +80,11 @@ endpoints and stay at the root.
 ## Stack (decided once, here)
 
 `axum` 0.8, `tokio`, `serde`/`serde_json`, `tower-http` (CORS, trace),
-`tracing` + `tracing-subscriber`, `utoipa` + `utoipa-scalar` for docs.
-Adding a new cross-cutting crate (sessions, rate limiting, auth, ...)
-requires updating this document in the same pull request.
+`tracing` + `tracing-subscriber`, `utoipa` + `utoipa-scalar` for docs,
+`sea-orm` 2.0.4 + `sea-orm-migration` 2.0.4 for the database
+(`api/` is a cargo workspace: the server crate plus the `migration`
+crate). Adding a new cross-cutting crate (sessions, rate limiting,
+auth, ...) requires updating this document in the same pull request.
 
 ## Tests
 

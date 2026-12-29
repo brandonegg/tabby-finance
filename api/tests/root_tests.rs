@@ -5,9 +5,17 @@ use tower::ServiceExt;
 use tabby_api::config::Config;
 use tabby_api::{AppState, build_router};
 
+/// The health and root handlers never query the database; this only
+/// satisfies the `AppState` dependency.
+async fn test_db() -> sea_orm::DatabaseConnection {
+    sea_orm::Database::connect("sqlite::memory:")
+        .await
+        .expect("connect to in-memory sqlite")
+}
+
 #[tokio::test]
 async fn hello_returns_json_greeting() {
-    let app = build_router(AppState::new(Config::default()));
+    let app = build_router(AppState::new(Config::default(), test_db().await));
     let response = app
         .oneshot(
             Request::builder()

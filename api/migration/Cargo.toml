@@ -1,0 +1,22 @@
+[package]
+name = "tabby-api-migration"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Database migrations for the Tabby Finance API"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"
+pedantic = "warn"
+
+[dependencies]
+sea-orm-migration = { version = "2.0.4", default-features = false, features = [
+    "cli",
+    "runtime-tokio-rustls",
+    "sqlx-sqlite",
+    "sqlx-postgres",
+] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
