@@ -13,6 +13,12 @@ use serde_json::json;
 pub enum ApiError {
     BadRequest(String),
     NotFound(String),
+    /// Authentication required or failed (401).
+    Unauthorized(String),
+    /// Authenticated but not permitted (403).
+    Forbidden(String),
+    /// Request conflicts with current state, e.g. duplicate email (409).
+    Conflict(String),
     Internal(String),
 }
 
@@ -21,6 +27,9 @@ impl fmt::Display for ApiError {
         match self {
             Self::BadRequest(message) => write!(f, "bad request: {message}"),
             Self::NotFound(message) => write!(f, "not found: {message}"),
+            Self::Unauthorized(message) => write!(f, "unauthorized: {message}"),
+            Self::Forbidden(message) => write!(f, "forbidden: {message}"),
+            Self::Conflict(message) => write!(f, "conflict: {message}"),
             Self::Internal(message) => write!(f, "internal error: {message}"),
         }
     }
@@ -33,6 +42,9 @@ impl IntoResponse for ApiError {
         let (status, code, message) = match self {
             Self::BadRequest(message) => (StatusCode::BAD_REQUEST, "bad_request", message),
             Self::NotFound(message) => (StatusCode::NOT_FOUND, "not_found", message),
+            Self::Unauthorized(message) => (StatusCode::UNAUTHORIZED, "unauthorized", message),
+            Self::Forbidden(message) => (StatusCode::FORBIDDEN, "forbidden", message),
+            Self::Conflict(message) => (StatusCode::CONFLICT, "conflict", message),
             Self::Internal(error) => {
                 tracing::error!(error = %error, "internal error");
                 (
