@@ -1,5 +1,5 @@
 use axum::Router;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 
 use crate::features::auth::handlers;
 use crate::state::AppState;
@@ -12,4 +12,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/auth/login", post(handlers::login))
         .route("/api/v1/auth/logout", post(handlers::logout))
         .route("/api/v1/auth/me", get(handlers::me))
+        .route(
+            "/api/v1/auth/tokens",
+            get(handlers::list_tokens).post(handlers::create_token),
+        )
+        .route("/api/v1/auth/tokens/{id}", delete(handlers::revoke_token))
 }

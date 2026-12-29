@@ -5,7 +5,7 @@ use std::fmt;
 ///
 /// This is the only module that reads environment variables. Defaults are
 /// `HOST=127.0.0.1`, `PORT=3000`, `RUST_LOG=info`, and
-/// `DATABASE_URL=sqlite://tabby.db`.
+/// `DATABASE_URL=sqlite://tabby.db?mode=rwc`.
 #[derive(Clone, Debug)]
 pub struct Config {
     pub host: String,
@@ -20,7 +20,7 @@ impl Default for Config {
             host: "127.0.0.1".to_owned(),
             port: 3000,
             rust_log: "info".to_owned(),
-            database_url: "sqlite://tabby.db".to_owned(),
+            database_url: "sqlite://tabby.db?mode=rwc".to_owned(),
         }
     }
 }

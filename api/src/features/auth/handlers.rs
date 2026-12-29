@@ -2,13 +2,16 @@
 //! result (per `docs/conventions.md`).
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use tower_sessions::Session;
 
 use crate::errors::ApiError;
 use crate::features::auth::{
-    dto::{LoginRequest, RegisterRequest, UserResponse},
+    dto::{
+        CreateTokenRequest, CreatedTokenResponse, LoginRequest, RegisterRequest, TokenResponse,
+        UserResponse,
+    },
     extractor::AuthenticatedUser,
     service,
 };
@@ -154,6 +157,93 @@ pub async fn me(user: AuthenticatedUser) -> Result<Json<UserResponse>, ApiError>
         id: user.id,
         email: user.email,
     }))
+}
+
+/// Create a personal access token for direct API use (curl/scripts) or
+/// native mobile. The raw token is returned **once** — only its hash is
+/// stored, so it is never recoverable afterwards.
+///
+/// # Errors
+///
+/// Returns [`ApiError::BadRequest`] for an invalid token name, or
+/// [`ApiError::Internal`] on a database error.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/tokens",
+    tags = ["auth"],
+    request_body = CreateTokenRequest,
+    responses(
+        (status = 201, description = "Token created; the raw value is shown once", body = CreatedTokenResponse),
+        (status = 400, description = "Invalid token name"),
+        (status = 401, description = "Not authenticated"),
+    )
+)]
+pub async fn create_token(
+    user: AuthenticatedUser,
+    State(state): State<AppState>,
+    Json(payload): Json<CreateTokenRequest>,
+) -> Result<(StatusCode, Json<CreatedTokenResponse>), ApiError> {
+    let name = service::validate_token_name(&payload.name)?;
+    let (token, record) = service::create_token(&state.db, user.id, &name).await?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(CreatedTokenResponse::from_created(token, &record)),
+    ))
+}
+
+/// List the authenticated user's personal access tokens (newest first).
+/// Never exposes token hashes.
+///
+/// # Errors
+///
+/// Returns [`ApiError::Internal`] on a database error.
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/tokens",
+    tags = ["auth"],
+    responses(
+        (status = 200, description = "The user's tokens", body = Vec<TokenResponse>),
+        (status = 401, description = "Not authenticated"),
+    )
+)]
+pub async fn list_tokens(
+    user: AuthenticatedUser,
+    State(state): State<AppState>,
+) -> Result<Json<Vec<TokenResponse>>, ApiError> {
+    let records = service::list_tokens(&state.db, user.id).await?;
+    Ok(Json(records.iter().map(TokenResponse::from).collect()))
+}
+
+/// Revoke a personal access token. The row is kept (with `revoked_at`)
+/// for audit; revoking a token that is not yours (or does not exist)
+/// returns 404 so token existence is not leaked across users.
+///
+/// # Errors
+///
+/// Returns [`ApiError::NotFound`] when no token owned by the caller
+/// matches, or [`ApiError::Internal`] on a database error.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/auth/tokens/{id}",
+    tags = ["auth"],
+    params(("id" = i64, Path, description = "Token id")),
+    responses(
+        (status = 204, description = "Token revoked"),
+        (status = 401, description = "Not authenticated"),
+        (status = 404, description = "No such token for this user"),
+    )
+)]
+pub async fn revoke_token(
+    user: AuthenticatedUser,
+    State(state): State<AppState>,
+    Path(token_id): Path<i64>,
+) -> Result<StatusCode, ApiError> {
+    let revoked = service::revoke_token(&state.db, user.id, token_id).await?;
+    if !revoked {
+        return Err(ApiError::NotFound("Token not found".to_owned()));
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn invalid_credentials() -> ApiError {

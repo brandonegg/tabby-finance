@@ -7,7 +7,6 @@
 //! table lives in `tabby-api-migration` like every other table.
 
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter};
-use sha2::{Digest, Sha256};
 use tower_sessions::session::{Id, Record};
 use tower_sessions::session_store::{Error as StoreError, ExpiredDeletion, SessionStore};
 
@@ -28,15 +27,7 @@ impl SeaOrmSessionStore {
     /// is a 128-bit CSPRNG value (tower-sessions generates it with `rand`),
     /// which meets the OWASP ≥128-bit minimum for session identifiers.
     fn id_hash(session_id: &Id) -> String {
-        use std::fmt::Write as _;
-
-        let digest = Sha256::digest(session_id.0.to_be_bytes());
-        let mut hex = String::with_capacity(digest.len() * 2);
-        for byte in digest {
-            // Writing to a `String` via `fmt::Write` cannot fail.
-            let _ = write!(hex, "{byte:02x}");
-        }
-        hex
+        crate::features::auth::service::sha256_hex(&session_id.0.to_be_bytes())
     }
 }
 
