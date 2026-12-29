@@ -4,12 +4,14 @@ use std::fmt;
 /// Application configuration.
 ///
 /// This is the only module that reads environment variables. Defaults are
-/// `HOST=127.0.0.1`, `PORT=3000`, `RUST_LOG=info`.
+/// `HOST=127.0.0.1`, `PORT=3000`, `RUST_LOG=info`, and
+/// `DATABASE_URL=sqlite://tabby.db`.
 #[derive(Clone, Debug)]
 pub struct Config {
     pub host: String,
     pub port: u16,
     pub rust_log: String,
+    pub database_url: String,
 }
 
 impl Default for Config {
@@ -18,13 +20,14 @@ impl Default for Config {
             host: "127.0.0.1".to_owned(),
             port: 3000,
             rust_log: "info".to_owned(),
+            database_url: "sqlite://tabby.db".to_owned(),
         }
     }
 }
 
 impl Config {
-    /// Read configuration from `HOST`, `PORT`, and `RUST_LOG`, falling back
-    /// to defaults for unset variables.
+    /// Read configuration from `HOST`, `PORT`, `RUST_LOG`, and
+    /// `DATABASE_URL`, falling back to defaults for unset variables.
     ///
     /// # Errors
     ///
@@ -43,6 +46,9 @@ impl Config {
         }
         if let Some(rust_log) = env_var("RUST_LOG")? {
             config.rust_log = rust_log;
+        }
+        if let Some(database_url) = env_var("DATABASE_URL")? {
+            config.database_url = database_url;
         }
 
         Ok(config)

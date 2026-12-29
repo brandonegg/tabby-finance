@@ -20,15 +20,15 @@ curl http://127.0.0.1:3000/health
 
 Configuration is via environment variables; see
 [`api/.env.example`](api/.env.example). Defaults are `HOST=127.0.0.1`,
-`PORT=3000`, `RUST_LOG=info`.
+`PORT=3000`, `RUST_LOG=info`, `DATABASE_URL=sqlite://tabby.db`.
 
 Quality gates (also enforced in CI on pull requests to `main`):
 
 ```sh
 cd api
 cargo fmt --all -- --check
-cargo clippy --all-targets --all-features -- -D warnings
-cargo test --all-targets
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-targets
 ```
 
 New contributors: read [`docs/conventions.md`](docs/conventions.md) before

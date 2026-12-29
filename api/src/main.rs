@@ -1,5 +1,6 @@
 use tabby_api::config::Config;
 use tabby_api::{AppState, build_router};
+use tabby_api_migration::MigratorTrait;
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
@@ -11,8 +12,17 @@ async fn main() -> std::io::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::new(&config.rust_log))
         .init();
 
-    let state = AppState::new(config.clone());
-    let listener = tokio::net::TcpListener::bind((config.host, config.port)).await?;
+    let db = sea_orm::Database::connect(&config.database_url)
+        .await
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    tabby_api_migration::Migrator::up(&db, None)
+        .await
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    tracing::info!(database = %config.database_url, "database ready");
+
+    let state = AppState::new(config.clone(), db);
+    let listener =
+        tokio::net::TcpListener::bind((state.config.host.as_str(), state.config.port)).await?;
     tracing::info!(address = %listener.local_addr()?, "listening");
 
     axum::serve(listener, build_router(state)).await
