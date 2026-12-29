@@ -102,8 +102,15 @@ One identity (`user`), two credential families, one extractor:
   Login cycles the session ID (fixation defense); logout deletes the row
   server-side and emits a removal cookie.
 - **Direct API (curl/scripts) and native mobile: personal access
-  tokens.** Opaque, high-entropy (≥128-bit CSPRNG), prefixed, shown once,
-  stored only as a fast hash. (Lands in the next PR of the auth stack.)
+  tokens.** Opaque, 256-bit CSPRNG entropy, `tbl_` prefix, shown once at
+  creation, stored only as SHA-256 (a fast hash is sufficient for
+  high-entropy secrets; Argon2 is for human-chosen passwords). Revocation
+  sets `revoked_at` and keeps the row for audit (owner decision
+  2026-12-28). Tokens are presented as `Authorization: Bearer tbl_…` —
+  header only, never a query string (OAuth 2.1 §5.1). A present bearer
+  header is authoritative: it must resolve or the request 401s (no silent
+  fallback to a session cookie). A token can never exceed its owner's
+  capabilities (GitHub's rule), so v1 tokens carry no scopes.
 - **One `AuthenticatedUser` extractor** (`features/auth/extractor.rs`)
   resolves either transport to the same identity; handlers never see the
   difference. Protect a route by taking `AuthenticatedUser` as a handler

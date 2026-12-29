@@ -2689,6 +2689,7 @@ dependencies = [
  "argon2",
  "async-trait",
  "axum",
+ "rand 0.10.5",
  "sea-orm",
  "serde",
  "serde_json",

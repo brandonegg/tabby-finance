@@ -328,6 +328,354 @@ async fn login_cycles_the_session_id_fixation_defense() {
     );
 }
 
+/// Register + log in, returning the session cookie value.
+async fn login_cookie(router: axum::Router, email: &str) -> String {
+    post_json(
+        router.clone(),
+        "/api/v1/auth/register",
+        credentials(email, "correct-horse-battery"),
+    )
+    .await;
+    let (_, _, cookies) = post_json(
+        router,
+        "/api/v1/auth/login",
+        credentials(email, "correct-horse-battery"),
+    )
+    .await;
+    cookie_value(cookies.first().expect("session cookie"))
+}
+
+/// Create a personal access token through the session-authenticated API
+/// and return the (id, raw token) pair.
+async fn create_token(router: axum::Router, cookie: &str, name: &str) -> (i64, String) {
+    let response = router
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/auth/tokens")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, cookie)
+                .body(Body::from(serde_json::json!({ "name": name }).to_string()))
+                .expect("request builds"),
+        )
+        .await
+        .expect("request succeeds");
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body reads");
+    let created: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
+    (
+        created["id"].as_i64().expect("token id"),
+        created["token"].as_str().expect("raw token").to_owned(),
+    )
+}
+
+#[tokio::test]
+async fn personal_access_token_authenticates_and_lists() {
+    let db = migrated_db().await;
+    let router = app(db.clone());
+    let cookie = login_cookie(router.clone(), "tokens@example.com").await;
+
+    // The raw token is returned once, with the `tbl_` prefix.
+    let (token_id, token) = create_token(router.clone(), &cookie, "curl script").await;
+    assert!(token.starts_with("tbl_"), "prefix: {token}");
+    assert!(token_id > 0);
+
+    // The raw token authenticates as the same user (bearer path).
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/me")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .expect("request builds"),
+        )
+        .await
+        .expect("request succeeds");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // Listings never expose the hash or the raw token.
+    let response = router
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/tokens")
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .expect("request builds"),
+        )
+        .await
+        .expect("request succeeds");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body reads");
+    let listing: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
+    let listing_text = listing.to_string();
+    assert!(listing_text.contains("curl script"), "name listed");
+    assert!(listing_text.contains("tbl_"), "display hint listed");
+    assert!(
+        !listing_text.contains(&tabby_api::features::auth::service::hash_token(&token)),
+        "hash never listed"
+    );
+    assert!(!listing_text.contains(&token), "raw token never listed");
+}
+
+#[tokio::test]
+async fn revoked_token_stops_working_and_keeps_its_row() {
+    let db = migrated_db().await;
+    let router = app(db.clone());
+    let cookie = login_cookie(router.clone(), "tokens@example.com").await;
+
+    let (token_id, token) = create_token(router.clone(), &cookie, "to be revoked").await;
+
+    // Revoking returns 204...
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/v1/auth/tokens/{token_id}"))
+                .header(header::COOKIE, &cookie)
+                .body(Body::empty())
+                .expect("request builds"),
+        )
+        .await
+        .expect("request succeeds");
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    // ...and the token stops authenticating.
+    let response = router
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/me")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .expect("request builds"),
+        )
+        .await
+        .expect("request succeeds");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    // The revoked row is kept, with revoked_at set (owner decision).
+    let revoked = tabby_api::entity::api_token::Entity::find_by_id(token_id)
+        .one(&db)
+        .await
+        .expect("query")
+        .expect("revoked row kept for audit");
+    assert!(revoked.revoked_at.is_some(), "revoked_at set");
+}
+
+#[tokio::test]
+async fn invalid_and_expired_bearer_tokens_are_rejected() {
+    let db = migrated_db().await;
+    let router = app(db.clone());
+
+    // Wrong prefix, unknown token: both 401 with the generic envelope.
+    for token in [
+        "not-a-tabby-token",
+        "tbl_unknown00000000000000000000000000000000000000000000000",
+    ] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/auth/me")
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .expect("request builds"),
+            )
+            .await
+            .expect("request succeeds");
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    // An expired token (written directly) is rejected too.
+    let expired = tabby_api::entity::api_token::ActiveModel {
+        user_id: sea_orm::ActiveValue::Set(1), // FK satisfied below by inserting a user first
+        token_hash: sea_orm::ActiveValue::Set(tabby_api::features::auth::service::hash_token(
+            "tbl_expired",
+        )),
+        display_hint: sea_orm::ActiveValue::Set("tbl_… expired".to_owned()),
+        name: sea_orm::ActiveValue::Set("expired".to_owned()),
+        expires_at: sea_orm::ActiveValue::Set(Some(
+            time::OffsetDateTime::now_utc() - time::Duration::hours(1),
+        )),
+        created_at: sea_orm::ActiveValue::Set(time::OffsetDateTime::now_utc()),
+        updated_at: sea_orm::ActiveValue::Set(time::OffsetDateTime::now_utc()),
+        ..Default::default()
+    };
+    // Insert a user so the FK holds, then the token.
+    let user_row = tabby_api::entity::user::ActiveModel {
+        email: sea_orm::ActiveValue::Set("expired-token@example.com".to_owned()),
+        password_hash: sea_orm::ActiveValue::Set("x".to_owned()),
+        created_at: sea_orm::ActiveValue::Set(time::OffsetDateTime::now_utc()),
+        updated_at: sea_orm::ActiveValue::Set(time::OffsetDateTime::now_utc()),
+        ..Default::default()
+    }
+    .insert(&db)
+    .await
+    .expect("insert user");
+    let mut expired = expired;
+    expired.user_id = sea_orm::ActiveValue::Set(user_row.id);
+    expired.insert(&db).await.expect("insert expired token");
+
+    let response = router
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/me")
+                .header(
+                    header::AUTHORIZATION,
+                    "Bearer tbl_expired", // hash matches, but it is expired
+                )
+                .body(Body::empty())
+                .expect("request builds"),
+        )
+        .await
+        .expect("request succeeds");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn revoking_another_users_token_is_404() {
+    let db = migrated_db().await;
+    let router = app(db.clone());
+
+    // Two users.
+    for email in ["owner@example.com", "other@example.com"] {
+        post_json(
+            router.clone(),
+            "/api/v1/auth/register",
+            credentials(email, "correct-horse-battery"),
+        )
+        .await;
+    }
+
+    // Owner creates a token.
+    let (_, _, owner_cookies) = post_json(
+        router.clone(),
+        "/api/v1/auth/login",
+        credentials("owner@example.com", "correct-horse-battery"),
+    )
+    .await;
+    let owner_cookie = cookie_value(owner_cookies.first().expect("cookie"));
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/auth/tokens")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &owner_cookie)
+                .body(Body::from(
+                    serde_json::json!({ "name": "owner key" }).to_string(),
+                ))
+                .expect("request builds"),
+        )
+        .await
+        .expect("request succeeds");
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body reads");
+    let created: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
+    let token_id = created["id"].as_i64().expect("token id");
+
+    // Other user tries to revoke it: 404 (existence not leaked).
+    let (_, _, other_cookies) = post_json(
+        router.clone(),
+        "/api/v1/auth/login",
+        credentials("other@example.com", "correct-horse-battery"),
+    )
+    .await;
+    let other_cookie = cookie_value(other_cookies.first().expect("cookie"));
+    let response = router
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/v1/auth/tokens/{token_id}"))
+                .header(header::COOKIE, &other_cookie)
+                .body(Body::empty())
+                .expect("request builds"),
+        )
+        .await
+        .expect("request succeeds");
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn bearer_auth_tracks_last_used_at() {
+    let db = migrated_db().await;
+    let router = app(db.clone());
+
+    post_json(
+        router.clone(),
+        "/api/v1/auth/register",
+        credentials("usage@example.com", "correct-horse-battery"),
+    )
+    .await;
+    let (_, _, cookies) = post_json(
+        router.clone(),
+        "/api/v1/auth/login",
+        credentials("usage@example.com", "correct-horse-battery"),
+    )
+    .await;
+    let cookie = cookie_value(cookies.first().expect("cookie"));
+
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/auth/tokens")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::COOKIE, &cookie)
+                .body(Body::from(
+                    serde_json::json!({ "name": "usage key" }).to_string(),
+                ))
+                .expect("request builds"),
+        )
+        .await
+        .expect("request succeeds");
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body reads");
+    let created: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
+    let token = created["token"].as_str().expect("token").to_owned();
+    let token_id = created["id"].as_i64().expect("id");
+
+    // Bearer-authenticated request...
+    let response = router
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/me")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .expect("request builds"),
+        )
+        .await
+        .expect("request succeeds");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // ...eventually updates last_used_at (fire-and-forget; poll briefly).
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let record = tabby_api::entity::api_token::Entity::find_by_id(token_id)
+            .one(&db)
+            .await
+            .expect("query");
+        if record.and_then(|r| r.last_used_at).is_some() {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "last_used_at was never set"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 #[tokio::test]
 async fn expired_sessions_do_not_authenticate() {
     let db = migrated_db().await;
