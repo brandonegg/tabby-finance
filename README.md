@@ -20,7 +20,9 @@ curl http://127.0.0.1:3000/health
 
 Configuration is via environment variables; see
 [`api/.env.example`](api/.env.example). Defaults are `HOST=127.0.0.1`,
-`PORT=3000`, `RUST_LOG=info`, `DATABASE_URL=sqlite://tabby.db`.
+`PORT=3000`, `RUST_LOG=info`, `DATABASE_URL=sqlite://tabby.db?mode=rwc`
+(SQLx 0.9 does not create SQLite files by default — `?mode=rwc` or a
+pre-created file is required).
 
 Quality gates (also enforced in CI on pull requests to `main`):
 

@@ -1,7 +1,16 @@
 use serde::{Deserialize, Serialize};
+use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 
 use crate::entity::api_token;
+
+/// Render a timestamp for an API response: RFC 3339 (UTC). The `time`
+/// crate's `Display` format is not RFC 3339 (space separator), so format
+/// explicitly; the well-known description cannot fail on a valid value,
+/// with `Display` as a belt-and-braces fallback.
+fn format_timestamp(value: time::OffsetDateTime) -> String {
+    value.format(&Rfc3339).unwrap_or_else(|_| value.to_string())
+}
 
 /// Open-signup registration payload. The email is normalized (trimmed,
 /// lowercased) server-side before storage.
@@ -54,7 +63,7 @@ impl CreatedTokenResponse {
             id: record.id,
             name: record.name.clone(),
             display_hint: record.display_hint.clone(),
-            created_at: record.created_at.to_string(),
+            created_at: format_timestamp(record.created_at),
         }
     }
 }
@@ -78,10 +87,10 @@ impl From<&api_token::Model> for TokenResponse {
             id: record.id,
             name: record.name.clone(),
             display_hint: record.display_hint.clone(),
-            created_at: record.created_at.to_string(),
-            last_used_at: record.last_used_at.map(|value| value.to_string()),
-            expires_at: record.expires_at.map(|value| value.to_string()),
-            revoked_at: record.revoked_at.map(|value| value.to_string()),
+            created_at: format_timestamp(record.created_at),
+            last_used_at: record.last_used_at.map(format_timestamp),
+            expires_at: record.expires_at.map(format_timestamp),
+            revoked_at: record.revoked_at.map(format_timestamp),
         }
     }
 }
